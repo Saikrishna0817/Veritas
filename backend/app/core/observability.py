@@ -21,7 +21,13 @@ def init_sentry() -> bool:
     if not dsn:
         return False
     import sentry_sdk
-    sentry_sdk.init(dsn=dsn, traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")), send_default_pii=False,
+    # sentry-sdk 3 replaced send_default_pii=False with data_collection, whose defaults collect more: no user identity,
+    # cookies, request bodies or query strings leave the server (uploads are customer data; see the privacy notice).
+    off = {"mode": "off"}
+    sentry_sdk.init(dsn=dsn, traces_sample_rate=float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0")),
+                    data_collection={"user_info": False, "cookies": off, "http_bodies": [], "url_query_params": off,
+                                     "http_headers": {"request": {"mode": "denylist"}},
+                                     "stack_frame_variables": {"mode": "denylist"}, "database_query_data": False},
                     environment=os.getenv("VERITAS_ENV", "production"))
     return True
 
