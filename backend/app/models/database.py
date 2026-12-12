@@ -791,6 +791,8 @@ def export_owner_data(owner_id: str) -> Dict[str, Any]:
                                        "FROM defense_actions WHERE owner_id = ? ORDER BY created_at DESC"), "details_json", "details"),
         "review_cases": parsed(rows("SELECT case_id, status, n_samples, created_at, deadline, details_json FROM hitl_cases "
                                     "WHERE owner_id = ? ORDER BY created_at DESC"), "details_json", "details"),
+        "trial_marks": rows("SELECT result_id, item, rank, verdict, created_at, updated_at FROM item_marks "
+                            "WHERE owner_id = ? ORDER BY result_id, rank, item"),
         "audit_events": parsed(rows("SELECT action, resource_type, resource_id, created_at, details_json FROM audit_events "
                                     "WHERE actor_id = ? ORDER BY created_at DESC"), "details_json", "details"),
         "api_keys": list_api_keys(owner_id),

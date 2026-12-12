@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from app.core.security import hash_password
 from app.main import app
 from app.models import database as db
+from app.api.routes.account import export_rate_limiter
 from app.services import auth as service
 
 PW = "export-password-1"
@@ -18,7 +19,7 @@ PW = "export-password-1"
 
 @pytest.fixture(autouse=True)
 def _limiters():
-    for lim in (service.login_rate_limiter, service.login_user_rate_limiter):
+    for lim in (service.login_rate_limiter, service.login_user_rate_limiter, export_rate_limiter):
         lim.clear()
 
 
@@ -40,6 +41,7 @@ def _csv(seed):
 def test_export_has_my_data_and_nothing_secret_or_anyone_elses():
     me, name, uid, h = _signed_in()
     mine = me.post("/api/v1/analyze/upload", headers=h, files={"file": ("mine.csv", _csv(1), "text/csv")}).json()["dataset_info"]["dataset_id"]
+    assert me.put(f"/api/v1/results/{mine}/marks", headers=h, json={"item": "7", "rank": 1, "verdict": "bad"}).status_code == 200
     key = me.post("/api/v1/account/api-keys", headers=h, json={"name": "ci"}).json()
     other, _, _, oh = _signed_in()
     theirs = other.post("/api/v1/analyze/upload", headers=oh, files={"file": ("theirs.csv", _csv(2), "text/csv")}).json()["dataset_info"]["dataset_id"]
@@ -52,6 +54,7 @@ def test_export_has_my_data_and_nothing_secret_or_anyone_elses():
     assert body["account"]["id"] == uid and body["account"]["username"] == name
     assert [x["id"] for x in body["analyses"]] == [mine]
     assert body["analyses"][0]["result"]["dataset_info"]["dataset_id"] == mine          # the full stored result
+    assert [(m["result_id"], m["item"], m["verdict"]) for m in body["trial_marks"]] == [(mine, "7", "bad")]
     assert [k["name"] for k in body["api_keys"]] == ["ci"]
     assert any(e["action"] for e in body["audit_events"])
     assert body["exported_at"] and "retention_days" in body
@@ -64,3 +67,9 @@ def test_export_has_my_data_and_nothing_secret_or_anyone_elses():
 
 def test_export_needs_a_session():
     assert TestClient(app).get("/api/v1/account/export").status_code == 401
+
+
+def test_export_is_rate_limited():
+    me, _, _, _ = _signed_in()
+    codes = [me.get("/api/v1/account/export").status_code for _ in range(6)]
+    assert codes[:5] == [200] * 5 and codes[5] == 429
