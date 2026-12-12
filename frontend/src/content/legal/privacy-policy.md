@@ -46,7 +46,7 @@ Keep only the rows that apply to the deployment.
 | [Cloudflare] | DNS, TLS, proxy and DDoS protection; human check on sign-up (Turnstile) if enabled | IP address, request metadata, sign-up challenge | Global network |
 | [Cloudflare R2] | Upload storage during analysis (if direct uploads are on) and database backups (encrypted at rest by the provider) | Uploads (briefly), database backups | [REGION] |
 | [Resend / Brevo] | Transactional email | Email address, the email's content | [REGION] |
-| [Sentry] | Error reports, if enabled | Error traces and request metadata; personal data is not sent on purpose (`send_default_pii` is off) | [REGION] |
+| [Sentry] | Error reports, if enabled | Error traces and request metadata; personal data is not sent on purpose (user identity, cookies, request bodies, query strings and SQL parameters are switched off in `data_collection`) | [REGION] |
 | [Neon] | Managed PostgreSQL, only if used instead of the database on our server | Account and result data | [REGION] |
 
 Database backups are kept for [14] days and then deleted, so data you delete disappears from backups within
