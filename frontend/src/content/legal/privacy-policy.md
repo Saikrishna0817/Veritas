@@ -60,9 +60,11 @@ You can see your usage and history in the app.
   marks and usage counters, and keeps the account, its API keys and its audit log.
 - **Delete your account** (Account page, needs your password): erases all of that plus the account, two-factor
   settings, API keys, sign-in sessions, pending email links, job records and audit log. We keep only an opaque account
-  id so that a sign-in still open somewhere stops working; it identifies no one.
+  id so that a sign-in still open somewhere stops working; it identifies no one. Backups made before deletion age out
+  on the backup schedule ([BACKUP RETENTION]).
+- **Download a copy of your data** (Account page, or `GET /api/v1/account/export`): a JSON file.
 
-To get a copy of your data, or to correct or object to processing, email [PRIVACY EMAIL]. In the EU/UK you can also
+To correct or object to processing, or for anything the download does not cover, email [PRIVACY EMAIL]. In the EU/UK you can also
 complain to your data-protection authority. Our legal bases are contract (providing the service you signed up for) and
 legitimate interest (security and abuse prevention). [Reviewer: add the controller representative if needed.]
 
