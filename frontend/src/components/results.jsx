@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../services/api';
 import { GLYPHS } from '../../shared/argilla/keys/glyphs';
-import { MAX_KEYS, setHot, useStage, useStageState } from '../scene/stage';
+import { MAX_KEYS, setHot, useStage, useStageValue } from '../scene/stage';
 import ScoreCloudSlot from './ScoreCloudSlot';
 
 // Results of any analysis (table, images, audio, video), shared by the upload page, History and the dashboard.
@@ -223,6 +223,7 @@ function ReviewHead({ kind, rows, children }) {
 const resultIdOf = (raw) => raw.job_id || raw.dataset_id || raw.dataset_info?.dataset_id || null;
 
 // Trial marks: the person's own "real problem" / "fine" per listed item. Null while unavailable (no id, or not theirs).
+// `mark` keeps one identity per result (it reads the marks through a ref), so the memoised rows are not all re-rendered.
 function useMarks(resultId) {
   const [loaded, setLoaded] = useState({ id: null, map: {} });
   useEffect(() => {
@@ -231,20 +232,54 @@ function useMarks(resultId) {
     return () => { live = false; };
   }, [resultId]);
   const marks = resultId && loaded.id === resultId ? loaded.map : null;
-  const mark = (item, rank, verdict) => {
-    const before = marks[item];
+  const marksRef = useRef(marks);
+  useEffect(() => { marksRef.current = marks; }, [marks]);
+  const mark = useCallback((item, rank, verdict) => {
+    const before = marksRef.current?.[item];
     const next = before === verdict ? null : verdict;       // clicking the active one clears it
     const put = (v) => setLoaded((l) => { const map = { ...l.map }; if (v) map[item] = v; else delete map[item]; return { ...l, map }; });
     put(next);
     api.setMark(resultId, item, rank, next).catch(() => put(before));
-  };
+  }, [resultId]);
   return [marks, mark];
 }
+
+// One listed row. Memoised: hovering a row changes `isHot` for two rows only, and marking one changes `verdict` for
+// that row only, so the other rows are not re-rendered. `onMark` is null when marks are unavailable (no column).
+const FlaggedRow = memo(function FlaggedRow({ r, i, table, sync, isHot, item, verdict, onMark }) {
+  const props = sync ? { onMouseEnter: () => setHot(i), onMouseLeave: () => setHot(-1), 'data-hot': isHot || undefined } : {};
+  const check = onMark && (
+    <td data-label="Your check"><span className="in-actions">
+      {[['bad', 'Real problem'], ['fine', 'Fine']].map(([v, label]) => (
+        <button key={v} type="button" className="in-btn in-btn-quiet" aria-pressed={verdict === v}
+          aria-label={`${label}: ${item}`} onClick={() => onMark(item, i, v)}>{label}</button>
+      ))}
+    </span></td>
+  );
+  return table ? (
+    <tr {...props}>
+      <td className="in-num" data-label="Line in your file">{r.csv_line}</td>
+      <td className="in-num" data-label="Row score">{r.row_score.toFixed(2)}</td>
+      <td data-label="Most suspicious cells">{r.cells.map((c) => (
+        <span key={c.column} className="in-cell"><b>{c.column}</b><em>{String(c.value)}</em><small>{c.score.toFixed(1)}</small></span>
+      ))}</td>
+      {check}
+    </tr>
+  ) : (
+    <tr {...props}>
+      <td className="in-path" data-label="File">{r.file}</td>
+      <td className="in-tag" data-label="Class">{r.class ?? 'none'}</td>
+      <td className="in-num" data-label="Score">{r.score.toFixed(2)}</td>
+      <td className="in-tag" data-label="Flagged by">{(CHECK_NAMES[r.check] || [r.check])[0]}</td>
+      {check}
+    </tr>
+  );
+});
 
 function FlaggedTable({ kind, res, keys = false, resultId = null }) {
   const [showAll, setShowAll] = useState(false);
   const [marks, mark] = useMarks(resultId);
-  const { hot } = useStageState();
+  const hot = useStageValue('hot');
   const table = kind === 'table';
   const rows = table ? res.cells : res.items;
   if (!rows.length) {
@@ -272,34 +307,10 @@ function FlaggedTable({ kind, res, keys = false, resultId = null }) {
           <tbody>
             {shown.map((r, i) => {
               // the first rows have keys in the world: the row and its key light up together
+              const sync = keys && i < MAX_KEYS;
               const item = table ? `line ${r.csv_line}` : r.file;
-              const check = marks && (
-                <td data-label="Your check"><span className="in-actions">
-                  {[['bad', 'Real problem'], ['fine', 'Fine']].map(([v, label]) => (
-                    <button key={v} type="button" className="in-btn in-btn-quiet" aria-pressed={marks[item] === v}
-                      aria-label={`${label}: ${item}`} onClick={() => mark(item, i, v)}>{label}</button>
-                  ))}
-                </span></td>
-              );
-              const sync = keys && i < MAX_KEYS ? { onMouseEnter: () => setHot(i), onMouseLeave: () => setHot(-1), 'data-hot': hot === i || undefined } : {};
-              return table ? (
-              <tr key={i} {...sync}>
-                <td className="in-num" data-label="Line in your file">{r.csv_line}</td>
-                <td className="in-num" data-label="Row score">{r.row_score.toFixed(2)}</td>
-                <td data-label="Most suspicious cells">{r.cells.map((c) => (
-                  <span key={c.column} className="in-cell"><b>{c.column}</b><em>{String(c.value)}</em><small>{c.score.toFixed(1)}</small></span>
-                ))}</td>
-                {check}
-              </tr>
-            ) : (
-              <tr key={i} {...sync}>
-                <td className="in-path" data-label="File">{r.file}</td>
-                <td className="in-tag" data-label="Class">{r.class ?? 'none'}</td>
-                <td className="in-num" data-label="Score">{r.score.toFixed(2)}</td>
-                <td className="in-tag" data-label="Flagged by">{(CHECK_NAMES[r.check] || [r.check])[0]}</td>
-                {check}
-              </tr>
-            );
+              return <FlaggedRow key={i} r={r} i={i} table={table} sync={sync} isHot={sync && hot === i}
+                item={item} verdict={marks?.[item]} onMark={marks ? mark : null} />;
             })}
           </tbody>
         </table>
