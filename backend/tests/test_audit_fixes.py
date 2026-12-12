@@ -159,9 +159,7 @@ def _fake_dataset_result(n=100, flagged=range(10), split=70, dataset_id="ds-fake
 
 
 def test_manual_quarantine_acts_on_the_analysed_dataset_not_demo_rows():
-    key = deps.latest_key("admin")
-    previous = deps.upload_result_cache.get(key)
-    deps.upload_result_cache[key] = _fake_dataset_result()
+    deps.db.save_result(_fake_dataset_result(), "upload", "fake.csv", owner_id="admin")
     try:
         r = client.post("/api/v1/defense/quarantine", headers=_auth("admin", "root", "admin"))
         assert r.status_code == 200
@@ -170,12 +168,12 @@ def test_manual_quarantine_acts_on_the_analysed_dataset_not_demo_rows():
         assert action["samples_affected"] == 5  # capped at 5% of 100 incoming rows
         assert all(i.startswith("row_7") for i in action["sample_ids"])  # split=70 -> row_70..
 
-        deps.upload_result_cache[key] = {"source": "upload", "overall_suspicion_score": 0.9}
+        deps.db.save_result({"job_id": "no-flags", "source": "upload", "overall_suspicion_score": 0.9}, "upload", owner_id="admin")
         r = client.post("/api/v1/defense/quarantine", headers=_auth("admin", "root", "admin"))
         assert r.status_code == 409
     finally:
-        if previous is not None:
-            deps.upload_result_cache[key] = previous
+        for rid in ("ds-fake", "no-flags"):
+            deps.db.delete_result(rid, deps.db.ALL_OWNERS)
 
 
 # ── Jobs / limits / causal layer ─────────────────────────────────────────────

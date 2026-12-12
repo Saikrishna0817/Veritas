@@ -1,5 +1,4 @@
 """Sign out everywhere (P2) and failed sign-ins in the audit log (P9)."""
-import os
 import uuid
 
 import pytest

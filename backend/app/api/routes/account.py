@@ -42,20 +42,10 @@ async def export_my_data(user: dict = Depends(require_user)):
                              "Cache-Control": "no-store"})
 
 
-def _forget_cached(user_id: str) -> None:
-    for cache in (deps.upload_result_cache, deps.demo_result_cache):
-        with cache._lock:
-            for key in [k for k in cache._data if k == deps.latest_key(user_id) or k.endswith(f":{user_id}")]:
-                del cache._data[key]
-            for key in [k for k, v in cache._data.items() if isinstance(v, dict) and v.get("owner_id") == user_id]:
-                del cache._data[key]
-
-
 @router.delete("/account/data")
 async def delete_my_data(user: dict = Depends(require_user)):
     """Erase every result, scan, defense action, review case and usage counter stored for the caller. The account stays."""
     counts = deps.db.delete_owner_data(user["id"])
-    _forget_cached(user["id"])
     deps.db.log_audit_event(user["id"], "account.data_deleted", "account", user["id"], counts)
     return {"deleted": counts}
 
@@ -73,7 +63,6 @@ async def delete_my_account(body: DeleteAccountRequest, response: Response, user
     if stored["role"] == "admin":
         raise HTTPException(status_code=403, detail="Admin accounts cannot be deleted here.")
     counts = deps.db.delete_account(user["id"])
-    _forget_cached(user["id"])
     clear_session_cookies(response)
     return {"deleted": counts}
 

@@ -14,8 +14,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
-from datetime import datetime, timezone
-from typing import Literal, Optional
+from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -89,8 +88,7 @@ async def run_demo(
     full_result = await loop.run_in_executor(deps.get_thread_pool(), _run)
 
     full_result["owner_id"] = user["id"]
-    deps.demo_result_cache[deps.latest_key(user["id"])] = full_result
-    background_tasks.add_task(deps.db.save_result, full_result, "demo", "demo_dataset", user["id"])
+    deps.db.save_result(full_result, "demo", "demo_dataset", user["id"])
     ws_manager = request.app.state.ws_manager
     background_tasks.add_task(deps.broadcast_demo_events, ws_manager, full_result, user["id"])
     return JSONResponse(content=full_result)
@@ -152,7 +150,6 @@ async def analyze_dataset(
 
     loop = asyncio.get_running_loop()
     result = await loop.run_in_executor(deps.get_thread_pool(), _run)
-    deps.demo_result_cache[f"detection:{user['id']}"] = result
     return JSONResponse(content=result)
 
 
@@ -235,10 +232,7 @@ async def analyze_real_dataset(
             detail=f"Analysis error. Check server logs (request ID: {rid}).",
         )
 
-    # Make result available to forensics, reports, and trust-score endpoints
-    deps.upload_result_cache[deps.latest_key(user["id"])] = full_result
-
-    background_tasks.add_task(deps.db.save_result, full_result, "real_dataset", data["filename"], user["id"])
+    deps.db.save_result(full_result, "real_dataset", data["filename"], user["id"])   # forensics, reports and trust score read it next
     ws_manager = request.app.state.ws_manager
     background_tasks.add_task(deps.broadcast_demo_events, ws_manager, full_result, user["id"])
     return JSONResponse(content=full_result)

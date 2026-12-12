@@ -224,7 +224,7 @@ def generate_timeline_data(samples: List[Dict]) -> List[Dict]:
     cumulative_poison = 0
 
     result = []
-    for i, key in enumerate(sorted_keys):
+    for key in sorted_keys:
         cumulative_poison += timeline[key]["poison_count"]
         poison_effect = min(cumulative_poison * 0.0008, 0.15)
         accuracy = round(base_accuracy - poison_effect + np.random.normal(0, 0.002), 4)

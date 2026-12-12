@@ -6,31 +6,28 @@ route modules stay thin and consistent.
 
 Changes from v2.2 review:
   - Shared ThreadPoolExecutor (M4) — no more per-request pool creation
-  - Bounded LRU cache (M6) — prevent unbounded memory growth
   - Rate limiters exposed for all CPU-heavy endpoints (M1)
 """
 
 from __future__ import annotations
 
 import threading
-from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
 
 from app.core.config import settings
 from app.models import database as db
 from app.defense.engine import HumanInTheLoopQueue, StabilityAwareAutoDefense
-from app.demo.data_generator import get_demo_data
-from app.demo.real_datasets import DATASET_CATALOG, get_real_dataset
+from app.demo.data_generator import get_demo_data  # noqa: F401  (routes use it as deps.X)
+from app.demo.real_datasets import DATASET_CATALOG, get_real_dataset  # noqa: F401  (routes use it as deps.X)
 from app.detection.pipeline import DetectionPipeline
 from app.forensics.engine import (
     AttackTypeClassifier,
     BlastRadiusMapper,
     InjectionPatternReconstructor,
 )
-from app.ingestion.csv_engine import CSVIngestionEngine
+from app.ingestion.csv_engine import CSVIngestionEngine  # noqa: F401  (routes use it as deps.X)
 from app.ingestion.model_engine import ModelScanEngine
-from app.utils.serialization import to_serializable
+from app.utils.serialization import to_serializable  # noqa: F401  (routes use it as deps.X)
 from app.core.rate_limit import make_limiter
 
 # ── Database init ─────────────────────────────────────────────────────────────
@@ -53,14 +50,8 @@ def purge_if_due(now: _dt | None = None) -> bool:
         if _last_purge is not None and now - _last_purge < RETENTION_EVERY:
             return False
         _last_purge = now
-    purged = db.purge_older_than(settings.retention_days)
+    db.purge_older_than(settings.retention_days)
     db.purge_audit_older_than(settings.audit_retention_days)   # the audit log has its own, longer retention
-    if any(purged.values()):
-        # a purged result may still sit in a latest-result cache; the caches fall back to the database, so empty them
-        for cache in (globals().get("upload_result_cache"), globals().get("demo_result_cache")):
-            if cache is not None:
-                with cache._lock:
-                    cache._data.clear()
     return True
 
 
@@ -96,74 +87,11 @@ def new_detection_pipeline(**kwargs) -> DetectionPipeline:
     return DetectionPipeline(**kwargs)
 
 
-# ── Bounded LRU result cache (M6) ─────────────────────────────────────────────
-
-class _LRUCache:
-    """Thread-safe bounded LRU cache backed by an OrderedDict."""
-
-    def __init__(self, maxsize: int = 50) -> None:
-        self._maxsize = maxsize
-        self._data: OrderedDict[str, Any] = OrderedDict()
-        self._lock = threading.Lock()
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        with self._lock:
-            if key in self._data:
-                self._data.move_to_end(key)
-            self._data[key] = value
-            if len(self._data) > self._maxsize:
-                self._data.popitem(last=False)  # evict oldest
-
-    def __getitem__(self, key: str) -> Any:
-        with self._lock:
-            self._data.move_to_end(key)
-            return self._data[key]
-
-    def get(self, key: str, default: Any = None) -> Any:
-        try:
-            return self[key]
-        except KeyError:
-            return default
-
-    def __contains__(self, key: str) -> bool:
-        with self._lock:
-            return key in self._data
-
-    def __len__(self) -> int:
-        with self._lock:
-            return len(self._data)
-
-
-demo_result_cache: _LRUCache = _LRUCache(maxsize=20)
-upload_result_cache: _LRUCache = _LRUCache(maxsize=50)
-
-
-def _stored_id(result: Any) -> str | None:
-    """The id database.save_result stores a result under."""
-    if not isinstance(result, dict):
-        return None
-    return result.get("job_id") or result.get("dataset_id") or (result.get("dataset_info") or {}).get("dataset_id")
-
-
-def forget_result(result_id: str) -> int:
-    """Drop a deleted result from the in-memory caches, so /forensics/latest and friends stop showing it."""
-    dropped = 0
-    for cache in (upload_result_cache, demo_result_cache):
-        with cache._lock:
-            for key in [k for k, v in cache._data.items() if k == result_id or _stored_id(v) == result_id]:
-                del cache._data[key]
-                dropped += 1
-    return dropped
-
 def owner_scope(user: dict) -> str:
     """Whose rows a list/read endpoint may show: everyone's for an admin (enrolled in 2FA when that is required),
     otherwise only the caller's."""
     from app.core.security import sees_everyone
     return db.ALL_OWNERS if sees_everyone(user) else user["id"]
-
-
-def latest_key(owner_id: str) -> str:
-    return f"latest:{owner_id}"
 
 
 def resolve_latest_result(owner_id: str, prefer: str = "auto") -> dict | None:
@@ -177,29 +105,9 @@ def resolve_latest_result(owner_id: str, prefer: str = "auto") -> dict | None:
       demo         → demo only
     """
     prefer = (prefer or "auto").lower()
-    key = latest_key(owner_id)
-
-    if prefer == "demo":
-        return demo_result_cache.get(key) or db.get_latest(owner_id, source="demo")
-
-    if prefer == "upload":
-        return upload_result_cache.get(key) or db.get_latest(owner_id, source="upload")
-
-    if prefer == "real_dataset":
-        return db.get_latest(owner_id, source="real_dataset")
-
-    upload_cached = upload_result_cache.get(key)
-    if upload_cached:
-        return upload_cached
-
-    real = db.get_latest_real(owner_id)
-    if real:
-        return real
-
-    if prefer == "real":
-        return None
-
-    return demo_result_cache.get(key) or db.get_latest(owner_id)
+    if prefer in ("demo", "upload", "real_dataset"):
+        return db.get_latest(owner_id, source=prefer)
+    return db.get_latest_real(owner_id) or (None if prefer == "real" else db.get_latest(owner_id))
 
 
 # ── Rate limiters ─────────────────────────────────────────────────────────────

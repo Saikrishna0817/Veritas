@@ -31,10 +31,8 @@ def test_purge_runs_again_once_the_interval_has_passed_without_a_restart():
     rid = _aged_result(settings.retention_days + 5)
     assert deps.purge_if_due(now + timedelta(minutes=5)) is False    # not due yet: nothing runs
     assert db.get_result(rid, db.ALL_OWNERS) is not None
-    deps.upload_result_cache[deps.latest_key("ret-owner")] = {"dataset_id": rid, "owner_id": "ret-owner"}
     assert deps.purge_if_due(now + deps.RETENTION_EVERY + timedelta(seconds=1)) is True
     assert db.get_result(rid, db.ALL_OWNERS) is None
-    assert deps.upload_result_cache.get(deps.latest_key("ret-owner")) is None     # not served from memory either
 
 
 def test_recent_results_are_kept():

@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from fastapi.responses import JSONResponse
 
 from app.api import dependencies as deps
-from app.api.analysis_helpers import _orchestrate_csv, run_csv_analysis
+from app.api.analysis_helpers import run_csv_analysis
 from app.core import quota
 from app.core.storage import new_key, storage
 from app.core.security import is_safe_filename, require_user
@@ -118,10 +118,7 @@ async def analyze_uploaded_csv(
             detail=f"Analysis failed. Check server logs (request ID: {rid}).",
         )
 
-    deps.upload_result_cache[dataset_id] = full_result
-    deps.upload_result_cache[deps.latest_key(user["id"])] = full_result
-
-    background_tasks.add_task(deps.db.save_result, full_result, "upload", filename, user["id"])
+    deps.db.save_result(full_result, "upload", filename, user["id"])   # saved before answering: the next read sees it
     background_tasks.add_task(
         deps.db.log_audit_event,
         user["id"],
@@ -225,18 +222,10 @@ async def analyze_video_zip(
     return await _submit_zip_job(request, file, reference_file, user, "video_upload", "videos", no_reference)
 
 
-def _owned(result: dict | None, user: dict) -> dict | None:
-    """A cached result is returned only to the user who made it (admins can read any, see security.sees_everyone)."""
-    from app.core.security import sees_everyone
-    if result and (result.get("owner_id") == user["id"] or sees_everyone(user)):
-        return result
-    return None
-
-
 @router.get("/analyze/upload/latest")
 async def get_latest_upload_result(user: dict = Depends(require_user)):
-    """The caller's latest uploaded dataset analysis (memory cache, then DB)."""
-    result = deps.upload_result_cache.get(deps.latest_key(user["id"])) or deps.db.get_latest(user["id"], source="upload")
+    """The caller's latest uploaded dataset analysis."""
+    result = deps.db.get_latest(user["id"], source="upload")
     if not result:
         raise HTTPException(status_code=404, detail="No upload analysis yet. POST to /analyze/upload first.")
     return result
@@ -245,7 +234,7 @@ async def get_latest_upload_result(user: dict = Depends(require_user)):
 @router.get("/analyze/upload/{dataset_id}")
 async def get_upload_result(dataset_id: str, user: dict = Depends(require_user)):
     """One of the caller's uploaded dataset results. 404 for anyone else's, so ids cannot be probed."""
-    result = _owned(deps.upload_result_cache.get(dataset_id), user) or deps.db.get_result(dataset_id, deps.owner_scope(user))
+    result = deps.db.get_result(dataset_id, deps.owner_scope(user))
     if not result:
         raise HTTPException(status_code=404, detail="Dataset not found.")
     return result
