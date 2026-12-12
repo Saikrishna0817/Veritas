@@ -5,9 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from app.api import dependencies as deps
+from app.core.rate_limit import make_limiter
 from app.core.security import clear_session_cookies, require_user, verify_password
 
 router = APIRouter()
+export_rate_limiter = make_limiter("account_export", 5, 300)   # the whole history in one response: a few per 5 minutes
 
 
 @router.get("/account/usage")
@@ -18,6 +20,26 @@ async def my_usage(user: dict = Depends(require_user)):
             "limits": {"analyses": settings.quota_analyses_per_day, "rows": settings.quota_rows_per_day,
                        "scan_mb": settings.quota_scan_mb_per_day},
             "retention_days": settings.retention_days}
+
+
+@router.get("/account/export")
+async def export_my_data(user: dict = Depends(require_user)):
+    """A copy of everything Veritas stores about the caller, as a JSON file to save: account details, analyses and
+    model scans with their full results, defence actions, review cases, trial marks, the caller's audit events, API keys (name and
+    prefix only) and today's usage. Never a password hash, 2FA secret or key. Logged as account.data_exported."""
+    import json
+    from datetime import datetime, timezone
+
+    from app.core.config import settings
+    if not export_rate_limiter.allow(f"export:{user['id']}"):
+        raise HTTPException(status_code=429, detail="Too many downloads. Try again in a few minutes.")
+    now = datetime.now(timezone.utc)
+    body = {"exported_at": now.isoformat(), "retention_days": settings.retention_days, **deps.db.export_owner_data(user["id"])}
+    deps.db.log_audit_event(user["id"], "account.data_exported", "account", user["id"],
+                            {"analyses": len(body["analyses"]), "model_scans": len(body["model_scans"])})
+    return Response(content=json.dumps(body, default=str, indent=1), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="veritas-my-data-{now:%Y-%m-%d}.json"',
+                             "Cache-Control": "no-store"})
 
 
 def _forget_cached(user_id: str) -> None:

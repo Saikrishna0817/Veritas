@@ -377,6 +377,21 @@ def disable_totp(user_id: str) -> None:
     conn.commit()
 
 
+def reset_totp(user_id: str) -> None:
+    """An admin's reset of someone else's 2FA (lost phone and recovery codes): turn it off and end their sessions,
+    in one transaction, so the person signs in again with their password and can enroll again."""
+    conn = _get_conn()
+    try:
+        conn.execute("UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_last_step = 0, "
+                     "token_version = token_version + 1 WHERE id = ?", (user_id,))
+        conn.execute("DELETE FROM recovery_codes WHERE user_id = ?", (user_id,))
+        _revoke_refresh(conn, user_id=user_id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def claim_totp_step(user_id: str, step: int) -> bool:
     """Record the accepted step; False if another request got there first (the same code used twice)."""
     conn = _get_conn()
@@ -742,7 +757,47 @@ def get_usage(owner_id: str) -> Dict[str, int]:
 
 # ── Data deletion and retention ───────────────────────────────────────────────
 
-_OWNED_TABLES = ("analysis_results", "model_scans", "defense_actions", "hitl_cases", "pending_uploads")
+_OWNED_TABLES = ("analysis_results", "model_scans", "defense_actions", "hitl_cases", "pending_uploads", "item_marks")
+
+
+def export_owner_data(owner_id: str) -> Dict[str, Any]:
+    """Everything stored about one person, for their own download (GET /account/export). Columns are named one by one,
+    so no hash, secret or token can slip in: no password hash, 2FA secret, recovery codes, API key hashes or refresh
+    tokens; API keys appear by name and prefix only."""
+    conn = _get_conn()
+
+    def rows(sql: str) -> List[Dict]:
+        return [dict(r) for r in conn.execute(sql, (owner_id,)).fetchall()]
+
+    def parsed(items: List[Dict], column: str, into: str) -> List[Dict]:
+        for item in items:
+            raw = item.pop(column, None)
+            try:
+                item[into] = json.loads(raw) if raw else None
+            except ValueError:
+                item[into] = None
+        return items
+
+    user = get_user_by_id(owner_id) or {}
+    account = {k: user.get(k) for k in ("id", "username", "email", "role", "created_at", "email_verified", "disabled_at")}
+    account["two_factor_enabled"] = bool(user.get("totp_enabled_at"))
+    return {
+        "account": account,
+        "analyses": parsed(rows("SELECT id, source, filename, verdict, created_at, full_json FROM analysis_results "
+                                "WHERE owner_id = ? ORDER BY created_at DESC"), "full_json", "result"),
+        "model_scans": parsed(rows("SELECT id, model_filename, verdict, created_at, full_json FROM model_scans "
+                                   "WHERE owner_id = ? ORDER BY created_at DESC"), "full_json", "scan"),
+        "defense_actions": parsed(rows("SELECT action_id, action, samples_affected, reason, created_at, details_json "
+                                       "FROM defense_actions WHERE owner_id = ? ORDER BY created_at DESC"), "details_json", "details"),
+        "review_cases": parsed(rows("SELECT case_id, status, n_samples, created_at, deadline, details_json FROM hitl_cases "
+                                    "WHERE owner_id = ? ORDER BY created_at DESC"), "details_json", "details"),
+        "trial_marks": rows("SELECT result_id, item, rank, verdict, created_at, updated_at FROM item_marks "
+                            "WHERE owner_id = ? ORDER BY result_id, rank, item"),
+        "audit_events": parsed(rows("SELECT action, resource_type, resource_id, created_at, details_json FROM audit_events "
+                                    "WHERE actor_id = ? ORDER BY created_at DESC"), "details_json", "details"),
+        "api_keys": list_api_keys(owner_id),
+        "usage": get_usage(owner_id),
+    }
 
 
 def delete_owner_data(owner_id: str) -> Dict[str, int]:
@@ -779,6 +834,53 @@ def purge_older_than(days: int) -> Dict[str, int]:
         counts[table] = conn.execute(f"DELETE FROM {table} WHERE created_at < ?", (cutoff,)).rowcount
     conn.commit()
     return counts
+
+
+def purge_audit_older_than(days: int) -> int:
+    """Retention for the audit log, which holds IP addresses of sign-in events (0 keeps everything)."""
+    if days <= 0:
+        return 0
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    conn = _get_conn()
+    n = conn.execute("DELETE FROM audit_events WHERE created_at < ?", (cutoff,)).rowcount
+    conn.commit()
+    return n
+
+
+# ── Trial marks ───────────────────────────────────────────────────────────────
+
+def upsert_mark(owner_id: str, result_id: str, item: str, rank: int | None, verdict: str) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    conn = _get_conn()
+    conn.execute(
+        """INSERT INTO item_marks (id, owner_id, result_id, item, rank, verdict, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (owner_id, result_id, item) DO UPDATE SET rank=excluded.rank, verdict=excluded.verdict, updated_at=excluded.updated_at""",
+        (str(uuid.uuid4()), owner_id, result_id, item, rank, verdict, now, now))
+    conn.commit()
+
+
+def delete_mark(owner_id: str, result_id: str, item: str) -> None:
+    conn = _get_conn()
+    conn.execute("DELETE FROM item_marks WHERE owner_id = ? AND result_id = ? AND item = ?", (owner_id, result_id, item))
+    conn.commit()
+
+
+def list_marks(owner_id: str, result_id: str) -> List[Dict]:
+    rows = _get_conn().execute(
+        "SELECT item, rank, verdict, updated_at FROM item_marks WHERE owner_id = ? AND result_id = ? ORDER BY rank, item",
+        (owner_id, result_id)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def export_marks() -> List[Dict]:
+    """Every mark with who made it and its result (columns stay blank if the result was since deleted)."""
+    rows = _get_conn().execute(
+        """SELECT u.username AS username, m.result_id AS result_id, r.source AS source, r.filename AS filename,
+                  r.created_at AS result_created_at, m.item AS item, m.rank AS rank, m.verdict AS verdict, m.updated_at AS updated_at
+           FROM item_marks m LEFT JOIN users u ON u.id = m.owner_id LEFT JOIN analysis_results r ON r.id = m.result_id
+           ORDER BY m.updated_at""").fetchall()
+    return [dict(r) for r in rows]
 
 
 # ── Direct uploads ────────────────────────────────────────────────────────────

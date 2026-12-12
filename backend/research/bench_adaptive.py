@@ -191,7 +191,7 @@ def summarize(records: list[dict], m: dict) -> dict:
                 g = [r for r in ev if (r["family"], r["s"], r["rate"]) == (fam, s, rate)]
                 if not g:
                     continue
-                means = {c: np.mean([r["checks"][c] for r in g]) for c in CHECKS}
+                means = {c: np.mean([r["checks"][c] for r in g]) for c in CHECKS if c in g[0]["checks"]}  # opt-in checks (sig_smooth) are absent when off
                 rows.append({"s": s, "rate": rate, "n": len(g), "flagged": float(np.mean([r["evidence"] >= thr for r in g])),
                              "evidence": float(np.mean([r["evidence"] for r in g])), "lead": max(means, key=means.get),
                              "auprc": float(np.mean([r["auprc"] for r in g])), "asr": float(np.mean([r["asr"] for r in g])),
