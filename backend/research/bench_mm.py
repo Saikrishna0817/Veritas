@@ -162,7 +162,7 @@ def jobs(m: dict, done=frozenset()):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--profile", default="full")
-    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("VERITAS_BENCH_WORKERS", 0)) or max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument("--label", default=None)
     parser.add_argument("--splits", nargs="+", default=None)
     args = parser.parse_args()

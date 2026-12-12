@@ -18,8 +18,9 @@ import argparse  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import pickle  # noqa: E402
+import socket  # noqa: E402
 import time  # noqa: E402
-from concurrent.futures import ProcessPoolExecutor  # noqa: E402
+from concurrent.futures import ProcessPoolExecutor, as_completed  # noqa: E402
 from datetime import date  # noqa: E402
 from functools import lru_cache  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -52,6 +53,9 @@ def load_manifest(profile: str = "full") -> dict:
 
 
 # ── Data ─────────────────────────────────────────────────────────────────────
+
+socket.setdefaulttimeout(60)  # a stalled OpenML download hung a rerun for over an hour; a timeout lets sklearn retry
+
 
 @lru_cache(maxsize=None)
 def _openml(data_id: int):
@@ -324,7 +328,7 @@ def to_markdown(report: dict) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--profile", default="full")
-    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    parser.add_argument("--workers", type=int, default=int(os.environ.get("VERITAS_BENCH_WORKERS", 0)) or max(1, (os.cpu_count() or 2) - 1))
     parser.add_argument("--label", default=None)
     parser.add_argument("--only", nargs="+", choices=list(DETECTORS), help="score just these detectors")
     parser.add_argument("--splits", nargs="+", default=None, help="restrict to these dataset splits (dev/test)")
@@ -348,11 +352,15 @@ def main() -> None:
     todo = [s for s in specs if key(s) not in done]
     if records:
         print(f"resuming: {len(records)}/{len(specs)} batches in {ckpt}", flush=True)
+    # Checkpoint each batch as it finishes: in-order results let one slow batch (a 1,558-column table) hold back the rest.
     with ProcessPoolExecutor(args.workers) as pool, ckpt.open("ab") as f:
-        for rec in pool.map(run_batch, todo, chunksize=4):
+        for fut in as_completed([pool.submit(run_batch, s) for s in todo]):
+            rec = fut.result()
             records.append(rec); pickle.dump(rec, f); f.flush()
             if len(records) % 50 == 0 or len(records) == len(specs):
                 print(f"{len(records)}/{len(specs)} batches, {time.perf_counter() - started:.0f}s", flush=True)
+    order = {key(s): i for i, s in enumerate(specs)}
+    records.sort(key=lambda r: order[key(r)])  # spec order, so the report does not depend on finish order
 
     report = {"manifest": m, "label": label, "detector_commit": detector_commit(), "n_batches": len(records),
               "runtime_seconds": round(time.perf_counter() - started, 1),
