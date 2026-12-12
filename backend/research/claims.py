@@ -30,7 +30,7 @@ LOW_RISK, SUSPICIOUS = 1.3, 2.0            # evidence cut-offs (veritas_mm and v
 # name: (result file stem, environment, module and arguments). Reruns write <date>-<kind>-repro-<label>.
 RUNS = {
     "tables":        ("2026-11-13-benchmark-v2-final-r4-resid-attack", "VERITAS_TAB_MANIFEST=manifest-v2.json", "bench_v2 --splits test"),
-    "tables-breadth": ("2026-11-18-benchmark-v2-breadth-v1", "VERITAS_TAB_MANIFEST=manifest-v2-breadth-v1.json", "bench_v2 --splits test"),
+    "tables-breadth": ("2026-11-18-benchmark-v2-breadth-v1", "VERITAS_TAB_MANIFEST=manifest-v2-breadth-v1.json", "bench_v2 --splits test --only veritas2 cleanlab_hgb ecod isolation_forest knn_label"),
     "images":        ("2026-11-16-benchmark-mm-images-v9-sig", "VERITAS_MM_MANIFEST=manifest-mm-images-v9.json", "bench_mm --splits test"),
     "images-bb":     ("2026-11-16-benchmark-mm-images-ext-v1", "VERITAS_MM_MANIFEST=manifest-mm-images-ext-v1.json", "bench_mm --splits test"),
     "images-breadth": ("2026-11-16-benchmark-mm-images-breadth-v1", "VERITAS_MM_MANIFEST=manifest-mm-images-breadth-v1.json", "bench_mm --splits test"),
