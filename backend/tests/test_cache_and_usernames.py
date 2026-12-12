@@ -30,22 +30,15 @@ def _as(user):
     return c
 
 
-def test_a_deleted_result_is_no_longer_served_from_the_cache():
+def test_a_deleted_result_is_no_longer_served():
     owner = {"id": "cache-" + uuid.uuid4().hex[:8], "name": "cache-owner", "role": "user"}
     rid = "ds-" + uuid.uuid4().hex[:8]
     result = {"dataset_id": rid, "verdict": "SUSPICIOUS", "overall_suspicion_score": 0.7, "n_samples": 10,
               "attack_classification": {"attack_type": "label_flip"}, "dataset_info": {"dataset_id": rid}}
     db.save_result(result, "upload", "x.csv", owner_id=owner["id"])
-    deps.upload_result_cache[rid] = result
-    deps.upload_result_cache[deps.latest_key(owner["id"])] = result
-    other = {"dataset_id": "keep-" + rid}
-    deps.upload_result_cache["keep-" + rid] = other
 
     admin = _as({"id": os.environ["VERITAS_ADMIN_USERNAME"], "name": os.environ["VERITAS_ADMIN_USERNAME"], "role": "admin"})
     assert admin.delete(f"/api/v1/history/{rid}").status_code == 200
-    assert rid not in deps.upload_result_cache
-    assert deps.latest_key(owner["id"]) not in deps.upload_result_cache
-    assert deps.upload_result_cache.get("keep-" + rid) is other                # other results stay
     assert _as(owner).get("/api/v1/forensics/latest?source=upload").json().get("verdict") != "SUSPICIOUS"
 
 
@@ -64,4 +57,21 @@ def test_sign_up_refuses_a_name_that_differs_only_in_case():
     r = TestClient(app, base_url="https://testserver").post(
         "/api/v1/auth/signup", json={"username": name.lower(), "email": f"{name.lower()}@example.com", "password": PW})
     assert r.status_code == 409
-    assert db.get_user_by_username(name.lower()) is None
+    assert db.get_user_by_username(name.lower())["username"] == name      # still only the original account
+
+
+def test_sign_in_ignores_the_letter_case_of_the_username():
+    name = "Login" + uuid.uuid4().hex[:8]
+    db.create_user(name, hash_password(PW), role="user")
+    c = TestClient(app, base_url="https://testserver")
+    for typed in (name, name.lower(), name.upper()):
+        assert c.post("/api/v1/auth/token", json={"username": typed, "password": PW}).status_code == 200, typed
+
+
+def test_a_background_job_result_replaces_an_earlier_upload_as_the_latest():
+    owner = {"id": "latest-" + uuid.uuid4().hex[:8], "name": "latest-owner", "role": "user"}
+    for rid, verdict in (("first-" + owner["id"], "CLEAN"), ("job-" + owner["id"], "SUSPICIOUS")):
+        db.save_result({"dataset_id": rid, "verdict": verdict, "source": "upload"}, "upload", "x.csv", owner_id=owner["id"])
+    c = _as(owner)
+    assert c.get("/api/v1/analyze/upload/latest").json()["verdict"] == "SUSPICIOUS"
+    assert c.get("/api/v1/forensics/latest?source=upload").json()["verdict"] == "SUSPICIOUS"

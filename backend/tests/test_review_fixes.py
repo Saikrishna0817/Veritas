@@ -45,10 +45,35 @@ def test_failed_upload_refunds_quota_and_stale_jobs_fail():   # the suite alread
     assert db.get_usage("q-user")["analyses"] == 0
 
     db.create_job("stale-1", "csv_upload", "q-user", {"key": "k", "charged": quota.charge(user, "analyses", 1, 5)})
-    db.update_job("stale-1", status="running", started_at=(datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat())
+    db.update_job("stale-1", "queued", status="running", started_at=(datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat())
     job = job_store.get("stale-1")
     assert job["status"] == "failed" and "worker stopped" in job["error"]
     assert db.get_usage("q-user")["analyses"] == 0
+
+
+def test_a_job_runs_once_and_a_late_outcome_does_not_refund_twice():
+    from datetime import datetime, timedelta, timezone
+    from app.core import quota
+    from app.jobs import queue
+    from app.models import database as db
+
+    user, runs = {"id": "once-user", "role": "user"}, []
+    queue.TASKS["count_runs"] = lambda payload, owner: runs.append(owner) or {"ok": True}
+    db.create_job("once-1", "count_runs", "once-user", {})
+    queue.execute("once-1")
+    queue.execute("once-1")                           # delivered twice: the second call finds it taken
+    assert runs == ["once-user"] and db.get_job("once-1")["status"] == "completed"
+
+    def fail_after_marked_stale(payload, owner):      # the worker outlives the stale cut-off, then fails
+        db.update_job("once-2", "running", started_at=(datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat())
+        queue.job_store.get("once-2")                 # a poll marks it failed and refunds
+        raise RuntimeError("late failure")
+    queue.TASKS["fail_late"] = fail_after_marked_stale
+    db.create_job("once-2", "fail_late", "once-user", {"charged": quota.charge(user, "analyses", 1, 5)})
+    used = db.get_usage("once-user")["analyses"]
+    queue.execute("once-2")
+    assert db.get_usage("once-user")["analyses"] == used - 1       # refunded once, not twice
+    assert "worker stopped" in db.get_job("once-2")["error"]       # the stale verdict stands
 
 
 def test_upload_reports_suspicious_cells_with_file_lines_and_original_values():

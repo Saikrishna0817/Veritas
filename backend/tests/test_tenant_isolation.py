@@ -1,6 +1,5 @@
 """Two users must never see each other's results, history, review cases, defense actions or live events."""
 import asyncio
-import io
 
 import numpy as np
 import pandas as pd

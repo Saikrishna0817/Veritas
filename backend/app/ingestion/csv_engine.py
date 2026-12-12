@@ -75,7 +75,7 @@ class CSVIngestionEngine:
         for col in candidates:
             if df[col].dtype in [np.int64, np.int32, np.float64]:
                 unique_vals = df[col].dropna().unique()
-                if len(unique_vals) == 2 and set(unique_vals).issubset({0, 1, 0.0, 1.0, -1, True, False}):
+                if len(unique_vals) == 2 and set(unique_vals).issubset({0, 1, -1}):
                     return col
 
         # Priority 3: last column if low cardinality

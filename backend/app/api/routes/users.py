@@ -81,8 +81,6 @@ async def revoke_user_account(user_id: str, admin: dict = Depends(require_admin)
     # Same erasure as self-service deletion: the id is recorded as deleted, so a session token the person still
     # holds is refused at once instead of working until it expires, and none of their rows are left behind.
     db.delete_account(user_id)
-    from app.api.routes.account import _forget_cached
-    _forget_cached(user_id)
     db.log_audit_event(admin["id"], "user.deleted", "user", user_id, {"username": (target or {}).get("username")})
     return {"message": "User account successfully revoked."}
 

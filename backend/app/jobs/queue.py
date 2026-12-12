@@ -39,19 +39,19 @@ def _count(job_type: str, status: str) -> None:
 def execute(job_id: str) -> None:
     """Run one job to completion and record the outcome. Called by the worker or the in-process pool."""
     job = db.get_job(job_id)
-    if job is None or job["status"] != "queued":
-        return
-    db.update_job(job_id, status="running", started_at=_now())
+    if job is None or not db.update_job(job_id, "queued", status="running", started_at=_now()):
+        return                                   # unknown, or another worker already took it
     try:
         result = TASKS[job["job_type"]](job["payload"], job["owner_id"])
-        _count(job["job_type"], "completed")
-        db.update_job(job_id, status="completed", result_json=json.dumps(result, default=str), completed_at=_now())
+        if db.update_job(job_id, "running", status="completed", result_json=json.dumps(result, default=str), completed_at=_now()):
+            _count(job["job_type"], "completed")
     except Exception as exc:  # noqa: BLE001 — job boundary must record failures
         logger.exception("job %s (%s) failed", job_id, job["job_type"])
-        from app.core import quota
-        quota.refund(job["owner_id"], job["payload"].get("charged"))   # a failed job does not use up the quota
-        _count(job["job_type"], "failed")
-        db.update_job(job_id, status="failed", error=str(exc)[:500], completed_at=_now())
+        # refund only if this call is what failed it: a job already marked stale was refunded then
+        if db.update_job(job_id, "running", status="failed", error=str(exc)[:500], completed_at=_now()):
+            from app.core import quota
+            quota.refund(job["owner_id"], job["payload"].get("charged"))   # a failed job does not use up the quota
+            _count(job["job_type"], "failed")
 
 
 class JobQueue:
@@ -83,8 +83,9 @@ class JobQueue:
             age = (datetime.now(timezone.utc) - datetime.fromisoformat(since)).total_seconds() if since else 0
             if age > STALE_AFTER[job["status"]]:   # a worker that crashed or a process that restarted never reports back
                 from app.core import quota
-                db.update_job(job_id, status="failed", error=f"no progress for {age / 60:.0f} minutes: the worker stopped", completed_at=_now())
-                quota.refund(job["owner_id"], job["payload"].get("charged"))
+                if db.update_job(job_id, job["status"], status="failed", completed_at=_now(),
+                                 error=f"no progress for {age / 60:.0f} minutes: the worker stopped"):
+                    quota.refund(job["owner_id"], job["payload"].get("charged"))
                 job = db.get_job(job_id)
         if job:
             job.pop("payload", None)       # storage keys are internal

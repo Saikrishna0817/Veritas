@@ -47,10 +47,6 @@ def test_get_latest_real_prefers_upload_over_demo(isolated_db):
 def test_resolve_prefer_real_skips_demo(isolated_db):
     from app.api import dependencies as deps
 
-    with deps.upload_result_cache._lock:
-        deps.upload_result_cache._data.clear()
-    with deps.demo_result_cache._lock:
-        deps.demo_result_cache._data.clear()
     isolated_db.save_result(_sample_result("demo", 0.8), "demo", "d.csv", "u1")
     assert deps.resolve_latest_result("u1", prefer="real") is None
     auto = deps.resolve_latest_result("u1", prefer="auto")
@@ -62,10 +58,6 @@ def test_trust_score_empty_is_not_grade_a(isolated_db):
     from app.api import dependencies as deps
     from app.api.routes.models import get_trust_score
 
-    with deps.upload_result_cache._lock:
-        deps.upload_result_cache._data.clear()
-    with deps.demo_result_cache._lock:
-        deps.demo_result_cache._data.clear()
     payload = asyncio.run(get_trust_score({"id": "u1", "name": "u1", "role": "user"}))
     assert payload["data_source"] == "none"
     assert payload["has_analysis"] is False

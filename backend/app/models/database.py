@@ -297,7 +297,7 @@ _USER_COLS = "id, username, password_hash, role, created_at, email, email_verifi
 
 
 def get_user_by_username(username: str) -> Optional[Dict]:
-    row = _get_conn().execute(f"SELECT {_USER_COLS} FROM users WHERE username=?", (username,)).fetchone()
+    row = _get_conn().execute(f"SELECT {_USER_COLS} FROM users WHERE lower(username) = lower(?)", (username,)).fetchone()
     return dict(row) if row else None
 
 
@@ -920,12 +920,15 @@ def create_job(job_id: str, job_type: str, owner_id: str, payload: Dict[str, Any
     conn.commit()
 
 
-def update_job(job_id: str, **fields: Any) -> None:
+def update_job(job_id: str, expect: str, **fields: Any) -> bool:
+    """Change a job only while it is still in status ``expect``; False when another process moved it first."""
     allowed = {"status", "result_json", "error", "started_at", "completed_at"}
     cols = [k for k in fields if k in allowed]
     conn = _get_conn()
-    conn.execute(f"UPDATE jobs SET {', '.join(c + ' = ?' for c in cols)} WHERE job_id = ?", (*[fields[c] for c in cols], job_id))
+    changed = conn.execute(f"UPDATE jobs SET {', '.join(c + ' = ?' for c in cols)} WHERE job_id = ? AND status = ?",
+                           (*[fields[c] for c in cols], job_id, expect)).rowcount
     conn.commit()
+    return changed == 1
 
 
 def get_job(job_id: str) -> Optional[Dict[str, Any]]:

@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import ast
 import bz2
-import gzip
 import hashlib
 import io
 import json
@@ -498,7 +497,6 @@ def scan_onnx(data: bytes) -> list[dict]:
                     if nf == 7 and nw == 2:
                         domains.add(nv.decode("utf8", "replace"))
             elif f == 5 and w == 2:     # initializer TensorProto
-                key = None
                 for tf, tw, tv in _pb_fields(v):
                     if tf == 13 and tw == 2:    # external_data entries
                         k = v_ = None
