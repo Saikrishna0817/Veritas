@@ -23,7 +23,7 @@ Decided 2026-11-25 (the proposals above, adopted; change them here before the tr
   participant confirms real problems ("real problem" marks) among the top 20. Measured from the exported marks.
 - **Stop rule (fail):** no new detector research. Narrow the claim in the model card and the app to the data types
   and attacks that passed, or, if none passed, present Veritas as a benchmark plus research demo and close the beta.
-- **Deadline:** 2026-12-16 (3 weeks from 2026-11-25). Whatever is not done by then is written down as not done.
+- **Deadline:** 2027-01-06 (moved 2026-12-12 from 2026-12-16; stages 1, 3, 4.3, 5 and 7 wait on accounts). Whatever is not done by then is written down as not done.
 
 ## Stage 1. Accounts (you, 1-2 h)
 
@@ -93,8 +93,8 @@ All free tier. Turn on 2FA everywhere; store credentials in a password manager, 
 
 | # | Task | Owner | Done when |
 |---|---|---|---|
-| 6.1 | Resume the full rerun from tables-breadth (memory note has the command); or run it on the Oracle VM before the app goes live there. | Claude | `make claims --fresh` passes for all ten benchmarks. |
-| 6.2 | If it is not finished by the deadline: state in the model card which benchmarks were rerun and which still quote the original runs. | Claude | Model card says so. |
+| 6.1 | ~~Full rerun~~ (done 2026-12-12: `research.claims --fresh` 54/54 ok, PR #78): resume the full rerun from tables-breadth (memory note has the command); or run it on the Oracle VM before the app goes live there. | Claude | `make claims --fresh` passes for all ten benchmarks. |
+| 6.2 | ~~Model card caveat~~ (not needed: 6.1 finished before the deadline). If it is not finished by the deadline: state in the model card which benchmarks were rerun and which still quote the original runs. | Claude | Model card says so. |
 
 ## Stage 7. Close (Claude + you, half a day)
 
