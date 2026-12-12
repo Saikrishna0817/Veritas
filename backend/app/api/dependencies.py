@@ -36,7 +36,7 @@ from app.core.rate_limit import make_limiter
 # ── Database init ─────────────────────────────────────────────────────────────
 db.init_db()
 
-# Retention (VERITAS_RETENTION_DAYS): purged at start and then every RETENTION_EVERY while the process runs
+# Retention (VERITAS_RETENTION_DAYS, and VERITAS_AUDIT_RETENTION_DAYS for the audit log): purged at start and then every RETENTION_EVERY while the process runs
 # (main.py's lifespan checks hourly), so a server that stays up does not keep results past the promised age.
 from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 
@@ -54,6 +54,7 @@ def purge_if_due(now: _dt | None = None) -> bool:
             return False
         _last_purge = now
     purged = db.purge_older_than(settings.retention_days)
+    db.purge_audit_older_than(settings.audit_retention_days)   # the audit log has its own, longer retention
     if any(purged.values()):
         # a purged result may still sit in a latest-result cache; the caches fall back to the database, so empty them
         for cache in (globals().get("upload_result_cache"), globals().get("demo_result_cache")):

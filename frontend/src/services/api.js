@@ -130,6 +130,7 @@ export const api = {
     logout: () => apiFetch('/auth/logout', { method: 'POST', skipAuth: true }),
     logoutAll: () => apiFetch('/auth/logout-all', { method: 'POST', skipAuth: true }),
     // turnstile_token: the Cloudflare Turnstile answer, sent only when the build shows the human check
+    signupStatus: () => apiFetch('/auth/signup', { skipAuth: true }),
     signup: (username, email, password, turnstile_token) => apiFetch('/auth/signup', { method: 'POST', skipAuth: true, body: JSON.stringify({ username, email, password, turnstile_token }) }),
     verifyEmail: (token) => apiFetch('/auth/verify-email', { method: 'POST', skipAuth: true, body: JSON.stringify({ token }) }),
     resendVerification: (email, turnstile_token) => apiFetch('/auth/resend-verification', { method: 'POST', skipAuth: true, body: JSON.stringify({ email, turnstile_token }) }),
@@ -239,6 +240,10 @@ export const api = {
         apiFetch(paged('/history', limit, before, source ? { source } : {})),
     getAnalysisHistory: (limit = 20, before) => apiFetch(paged('/history', limit, before)),
     getHistoricalResult: (id) => apiFetch(`/history/${id}`),
+    // Trial marks: verdict is 'bad' | 'fine' | null (clears the mark). Export is an admin download.
+    getMarks: (resultId) => apiFetch(`/results/${encodeURIComponent(resultId)}/marks`),
+    setMark: (resultId, item, rank, verdict) => apiFetch(`/results/${encodeURIComponent(resultId)}/marks`, { method: 'PUT', body: JSON.stringify({ item, rank, verdict }) }),
+    downloadMarks: () => downloadFile('/marks/export', 'trial-marks.csv'),
     deleteAnalysisHistory: (runId) => apiFetch(`/history/${runId}`, { method: 'DELETE' }),
     getAuditEvents: (limit = 50, before) => apiFetch(paged('/audit/events', limit, before)),
 
