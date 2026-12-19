@@ -28,7 +28,7 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
 python-multipart==0.0.33
 redis==8.1.0
-rq==3.0.0
+rq==3.1.0
 scikit-learn==1.9.1
 scipy==1.18.1
 sentry-sdk==3.0.0
